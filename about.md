@@ -1,9 +1,6 @@
-# Vanta 0.2
-Tap the floating **V** to pause and open the menu. Drag it to move. The **VANTA** button in Pause is also available.
+# Vanta 0.3
+Pause the game to reveal the round **V**. Drag to move or tap to open the six tool lists. The game has no Vanta buttons while running.
 
-- **Game** — pass through solid blocks, slopes and hazards.
-- **Speed** — adjust simulation speed from 0.3x to 2x.
-- **Bot** — Record an attempt, then Play it on the same level. Both restart on resume. Stop ends the bot. Auto tap uses the selected rate.
-- **Display** — toggle stats or restore the floating button.
+Noclip ignores collision deaths and keeps solid ground. Practice tools include speed, replay, auto tap, camera shake and flash reduction, optional HUD, hit count and session best. Flash reduction cannot remove all flashing effects.
 
-Use offline in classic Practice Mode. Assisted runs cannot return to Normal Mode until you exit the level. Replay timing can vary.
+Use offline in classic Practice Mode. Leave the level after using tools to return to normal play.

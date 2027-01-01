@@ -26,6 +26,17 @@ int main() {
     assert(!next.activate(settings, false, false));
     assert(next.restricted);
 
+    Hits hits;
+    for (int tick = 0; tick < 40; ++tick) hits.contact(tick);
+    assert(hits.count == 1);
+    hits.contact(55);
+    assert(hits.count == 2);
+    Options visual;
+    visual.noFlash = true;
+    Session practice;
+    assert(!practice.activate(visual, false, false));
+    assert(practice.activate(visual, true, false));
+
     Tape t;
     assert(!t.valid());
     assert(t.append(4, true, true));

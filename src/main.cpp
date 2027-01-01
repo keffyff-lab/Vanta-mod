@@ -16,7 +16,12 @@ vanta::Options& options() {
         vanta::Options result;
         result.noclip = Mod::get()->getSavedValue<bool>("noclip", false);
         result.setSpeed(Mod::get()->getSavedValue<int>("speed", 10));
-        result.hud = Mod::get()->getSavedValue<bool>("hud", true);
+        result.hud = Mod::get()->getSavedValue<bool>("hud", false);
+        result.noShake = Mod::get()->getSavedValue<bool>("no-shake", false);
+        result.noFlash = Mod::get()->getSavedValue<bool>("no-flash", false);
+        result.moon = Mod::get()->getSavedValue<bool>("moon", false);
+        result.small = Mod::get()->getSavedValue<bool>("small", false);
+        result.showHits = Mod::get()->getSavedValue<bool>("hits", true);
         result.cps = std::clamp(Mod::get()->getSavedValue<int>("cps", 6), 2, 15);
         return result;
     }();
@@ -54,6 +59,8 @@ class $modify(VantaRun, PlayLayer) {
         CCLabelBMFont* hud = nullptr;
         float refresh = 0;
         int clicks = 0;
+        vanta::Hits hits;
+        float best = 0.f;
         int nextTap = 0;
     };
 
@@ -131,15 +138,21 @@ class $modify(VantaRun, PlayLayer) {
             f.nextTap = tick();
             f.mode = mode;
         }
-        if (!f.hud) return;
-        f.hud->setVisible((options().hud && practice()) || f.mode != Mode::idle);
+        if (!f.hud || !practice()) {
+            if (f.hud) f.hud->setVisible(false);
+            return;
+        }
+        f.best = std::max(f.best, getCurrentPercent());
+        f.hud->setVisible(options().hud);
         f.refresh -= dt;
         if (f.refresh > 0 || !f.hud->isVisible()) return;
         f.refresh = .1f;
         const char* mode = f.mode == Mode::play ? "PLAY" : f.mode == Mode::record ? "REC" :
             f.mode == Mode::taps ? "TAP" : "V";
-        f.hud->setString(fmt::format("{}   {:.1f}%   {:.2f}s   {} taps   {:.1f}x",
-            mode, getCurrentPercent(), m_gameState.m_levelTime, f.clicks, options().speed / 10.f).c_str());
+        auto text = fmt::format("{}   {:.1f}%   {:.2f}s   {} taps   {:.1f}x",
+            mode, getCurrentPercent(), m_gameState.m_levelTime, f.clicks, options().speed / 10.f);
+        if (options().showHits) text += fmt::format("   {} hits", f.hits.count);
+        f.hud->setString(text.c_str());
     }
 
     void botStep() {
@@ -158,6 +171,7 @@ class $modify(VantaRun, PlayLayer) {
     void resetLevel() {
         stopBot();
         m_fields->clicks = 0;
+        m_fields->hits = {};
         PlayLayer::resetLevel();
     }
 
@@ -167,7 +181,11 @@ class $modify(VantaRun, PlayLayer) {
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* cause) {
-        if (cause && cause != m_anticheatSpike && options().noclip && active()) return;
+        // Preserve solid surfaces, slope response, portals and all non-death physics.
+        if (cause && cause != m_anticheatSpike && options().noclip && active()) {
+            m_fields->hits.contact(tick());
+            return;
+        }
         PlayLayer::destroyPlayer(player, cause);
     }
 
@@ -211,26 +229,16 @@ class $modify(VantaClock, GJBaseGameLayer) {
         GJBaseGameLayer::handleButton(down, button, first);
     }
 
-    void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* objects, int count, float dt) {
+    void applyShake(CCPoint& point) {
         auto run = runForLayer();
-        if (!run || !options().noclip || !objects || count <= 0 ||
-            static_cast<size_t>(count) > objects->size() || !run->active()) {
-            GJBaseGameLayer::collisionCheckObjects(player, objects, count, dt);
-            return;
-        }
-        // Filter this collision pass only. The level's own object list stays intact.
-        gd::vector<GameObject*> kept;
-        kept.reserve(count);
-        for (int i = 0; i < count; ++i) {
-            auto obj = (*objects)[i];
-            if (!obj) continue;
-            auto type = obj->m_objectType;
-            if (obj != m_anticheatSpike && (type == GameObjectType::Solid ||
-                type == GameObjectType::Slope || type == GameObjectType::Breakable ||
-                type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard)) continue;
-            kept.push_back(obj);
-        }
-        if (!kept.empty()) GJBaseGameLayer::collisionCheckObjects(player, &kept, int(kept.size()), dt);
+        if (run && options().noShake && run->active()) return;
+        GJBaseGameLayer::applyShake(point);
+    }
+
+    void playFlashEffect(float duration, int flashes, float unknown) {
+        auto run = runForLayer();
+        if (run && options().noFlash && run->active()) return;
+        GJBaseGameLayer::playFlashEffect(duration, flashes, unknown);
     }
 };
 
@@ -281,196 +289,37 @@ NineSlice* panel(float width, float height, ccColor3B color) {
     return node;
 }
 
-CCMenuItemSpriteExtra* button(CCMenu* menu, CCObject* target, SEL_MenuHandler action,
-                              CCPoint pos, float width, char const* title, ccColor3B color) {
-    auto bg = panel(width, 38, color);
-    label(bg, title, {width / 2, 19}, .46f);
-    auto item = CCMenuItemSpriteExtra::create(bg, target, action);
-    item->setPosition(pos);
-    menu->addChild(item);
-    return item;
-}
-
 CCDrawNode* emblem() {
     auto art = CCDrawNode::create();
-    art->drawDot({0, -1}, 20, {.1f,.04f,.25f,.42f});
-    art->drawDot({0, 0}, 18, {.72f,.55f,1,1});
-    art->drawDot({0, 0}, 16.7f, {.13f,.08f,.24f,1});
-    art->drawDot({0, 0}, 14.5f, {.24f,.12f,.46f,1});
-    CCPoint left[] = {{-11,7}, {-5,7}, {3,-9}, {-2,-9}};
-    CCPoint right[] = {{-2,-9}, {3,-9}, {12,9}, {6,9}};
-    art->drawPolygon(left, 4, {.7f,.44f,1,1}, 0, {0,0,0,0});
-    art->drawPolygon(right, 4, {.98f,.95f,1,1}, 0, {0,0,0,0});
-    art->drawDot({0,7}, 1.65f, {.5f,1,.95f,1});
+    const ccColor4F none{0,0,0,0}, white{1,1,1,1};
+    if (options().moon) {
+        art->drawDot({0,0},18,{.61f,.1f,1,1});
+        const ccColor4F dark{.09f,.02f,.14f,1};
+        art->drawDot({0,0},17,dark);
+        art->drawDot({-1,-1},12,{.71f,.27f,1,1});
+        art->drawDot({3.7f,3.7f},10.8f,dark);
+        CCPoint star[] = {{7,11},{8,7},{11,6},{8,5},{7,1},{6,5},{3,6},{6,7}};
+        for (int i = 0; i < 8; ++i) {
+            CCPoint tri[] = {{7,6},star[i],star[(i+1)%8]};
+            art->drawPolygon(tri,3,white,0,none);
+        }
+    } else {
+        art->drawDot({0,0},18,{.85f,.52f,1,1});
+        art->drawDot({0,0},17.35f,{.18f,.01f,.28f,1});
+        CCPoint left[] = {{-12,9},{-6,7.6f},{1,-7.3f},{0,-14}};
+        CCPoint bolt[] = {{0,-14},{8.9f,1},{3.1f,-1.5f},{-.6f,-12.5f}};
+        CCPoint tip[] = {{0,-2.5f},{6,7.6f},{12,9},{6,.2f}};
+        CCPoint gem[] = {{0,7.5f},{2.25f,5.3f},{0,3.1f},{-2.25f,5.3f}};
+        art->drawPolygon(left,4,{.77f,.44f,1,1},0,none);
+        art->drawPolygon(bolt,4,white,0,none);
+        art->drawPolygon(tip,4,white,0,none);
+        art->drawPolygon(gem,4,{.12f,.96f,1,1},0,none);
+    }
     return art;
 }
 
-class VantaPopup final : public Popup {
-    std::array<CCMenu*,4> pages{};
-    std::array<CCNode*,4> captions{};
-    std::array<NineSlice*,4> tabs{};
-    CCLabelBMFont *speed, *noclip, *hud, *status, *bot, *cps, *placement;
-    NineSlice *clipBG, *hudBG;
-    int page = 0;
-
-    CCLabelBMFont* toggle(CCMenu* menu, NineSlice*& bg, SEL_MenuHandler action) {
-        bg = panel(92, 38, surface);
-        auto text = label(bg, "", {46,19}, .46f);
-        auto item = CCMenuItemSpriteExtra::create(bg, this, action);
-        item->setPosition({318,154});
-        menu->addChild(item);
-        return text;
-    }
-
-    bool setup() {
-        if (!Popup::init(388, 252)) return false;
-        m_noElasticity = true;
-        m_bgSprite->setColor(ink);
-        m_closeBtn->setVisible(false);
-        auto mark = emblem();
-        mark->setScale(.84f);
-        mark->setPosition({32,224});
-        m_mainLayer->addChild(mark, 2);
-        label(m_mainLayer, "VANTA", {101,224}, .57f, violet);
-        label(m_mainLayer, "LOCAL   /   0.2", {266,224}, .31f, violet);
-        button(m_buttonMenu, this, menu_selector(VantaPopup::close), {360,224}, 38, "X", surface);
-
-        const char* names[] = {"Game", "Speed", "Bot", "Display"};
-        for (int i = 0; i < 4; ++i) {
-            auto tab = button(m_buttonMenu, this, menu_selector(VantaPopup::choose),
-                              {67,175.f - 44*i}, 100, names[i], surface);
-            tab->setTag(i);
-            tabs[i] = static_cast<NineSlice*>(tab->getNormalImage());
-            auto menu = CCMenu::create();
-            menu->ignoreAnchorPointForPosition(false);
-            menu->setContentSize(m_size);
-            menu->setPosition(m_size / 2);
-            m_mainLayer->addChild(menu, 10);
-            pages[i] = menu;
-            // CCMenu accepts only menu items. Keep captions in a sibling node.
-            captions[i] = CCNode::create();
-            m_mainLayer->addChild(captions[i], 11);
-        }
-        auto game = pages[0];
-        label(captions[0], "Noclip", {195,154}, .51f);
-        noclip = toggle(game, clipBG, menu_selector(VantaPopup::flip));
-        label(captions[0], "Blocks, slopes and hazards", {250,111}, .33f, violet);
-        button(game, this, menu_selector(VantaPopup::reset), {250,63}, 185, "Reset tools", surface);
-
-        auto clock = pages[1];
-        button(clock, this, menu_selector(VantaPopup::adjust), {164,149}, 46, "-", surface)->setTag(-1);
-        speed = label(captions[1], "", {250,149}, .62f, violet);
-        button(clock, this, menu_selector(VantaPopup::adjust), {336,149}, 46, "+", surface)->setTag(1);
-        for (int i = 0; i < 3; ++i) {
-            const char* presets[] = {"0.5x", "1x", "2x"};
-            button(clock, this, menu_selector(VantaPopup::preset), {172.f+78*i,88}, 69,
-                   presets[i], i == 1 ? accent : surface)->setTag(5 << i);
-        }
-        label(captions[1], "Simulation speed", {250,49}, .33f, violet);
-
-        auto controls = pages[2];
-        bot = label(captions[2], "", {250,184}, .32f, violet);
-        button(controls, this, menu_selector(VantaPopup::record), {192,148}, 106, "Record", accent);
-        button(controls, this, menu_selector(VantaPopup::play), {309,148}, 106, "Play", surface);
-        button(controls, this, menu_selector(VantaPopup::taps), {192,103}, 106, "Auto tap", surface);
-        button(controls, this, menu_selector(VantaPopup::stop), {309,103}, 106, "Stop", surface);
-        button(controls, this, menu_selector(VantaPopup::rate), {162,58}, 45, "-", surface)->setTag(-1);
-        cps = label(captions[2], "", {250,58}, .41f, violet);
-        button(controls, this, menu_selector(VantaPopup::rate), {339,58}, 45, "+", surface)->setTag(1);
-
-        auto display = pages[3];
-        label(captions[3], "Stats", {195,154}, .51f);
-        hud = toggle(display, hudBG, menu_selector(VantaPopup::stats));
-        button(display, this, menu_selector(VantaPopup::restore), {250,101}, 200, "Reset icon", surface);
-        placement = label(captions[3], "Drag V during play", {250,57}, .36f, violet);
-        status = label(m_mainLayer, "", {194,18}, .34f, violet);
-        page = std::clamp(Mod::get()->getSavedValue<int>("tab", 0), 0, 3);
-        refresh();
-        return true;
-    }
-
-    void refresh() {
-        for (int i = 0; i < 4; ++i) {
-            tabs[i]->setColor(page == i ? accent : surface);
-            captions[i]->setVisible(page == i);
-            pages[i]->setVisible(page == i);
-            pages[i]->setTouchEnabled(page == i);
-        }
-        auto const& opt = options();
-        noclip->setString(opt.noclip ? "ON" : "OFF");
-        clipBG->setColor(opt.noclip ? accent : surface);
-        hud->setString(opt.hud ? "ON" : "OFF");
-        hudBG->setColor(opt.hud ? accent : surface);
-        speed->setString(fmt::format("{:.1f}x", opt.speed / 10.f).c_str());
-        cps->setString(fmt::format("{} CPS", opt.cps).c_str());
-        auto run = VantaRun::current();
-        auto msg = !guardsReady() ? "Protection unavailable - tools locked" :
-            !run || !run->practice() ? "Use Practice Mode in a classic level" :
-            run->restricted() ? "No score - exit level for normal play" : "Practice only - no score";
-        status->setString(msg);
-        status->limitLabelWidth(354, .34f, .1f);
-        if (!run) return;
-        auto& f = *run->m_fields.self();
-        auto mode = f.pending != Mode::idle ? f.pending : f.mode;
-        auto desc = mode == Mode::play ? "Playback" : mode == Mode::record ? "Recording" :
-                    mode == Mode::taps ? "Auto tap" : "Saved";
-        bot->setString(fmt::format("{}  /  {} inputs", desc, f.tape.data.size()).c_str());
-        bot->limitLabelWidth(220, .32f, .1f);
-        if (f.pending != Mode::idle) status->setString(mode == Mode::taps ?
-            "Resume to start auto tap" : "Resume to restart from zero");
-    }
-
-    void save() {
-        Mod::get()->setSavedValue("noclip", options().noclip);
-        Mod::get()->setSavedValue("speed", options().speed);
-        Mod::get()->setSavedValue("hud", options().hud);
-        Mod::get()->setSavedValue("cps", options().cps);
-        refresh();
-    }
-    void choose(CCObject* sender) {
-        page = static_cast<CCNode*>(sender)->getTag();
-        Mod::get()->setSavedValue("tab", page);
-        refresh();
-    }
-    void close(CCObject* sender) { onClose(sender); }
-    void flip(CCObject*) { options().noclip = !options().noclip; save(); }
-    void stats(CCObject*) { options().hud = !options().hud; save(); }
-    void adjust(CCObject* sender) { options().setSpeed(options().speed + static_cast<CCNode*>(sender)->getTag()); save(); }
-    void preset(CCObject* sender) { options().setSpeed(static_cast<CCNode*>(sender)->getTag()); save(); }
-    void rate(CCObject* sender) {
-        options().cps = std::clamp(options().cps + static_cast<CCNode*>(sender)->getTag(), 2, 15);
-        save();
-    }
-    void command(Mode mode) {
-        auto run = VantaRun::current();
-        if (!run) return;
-        if (mode == Mode::play && run->m_fields->tape.data.empty()) {
-            bot->setString("Record a run first");
-            return;
-        }
-        run->request(mode);
-        refresh();
-    }
-    void reset(CCObject*) { command(Mode::idle); options() = {}; save(); }
-    void record(CCObject*) { command(Mode::record); }
-    void play(CCObject*) { command(Mode::play); }
-    void taps(CCObject*) { command(Mode::taps); }
-    void stop(CCObject*) { command(Mode::idle); }
-    void restore(CCObject*);
-
-public:
-    static void open() {
-        auto popup = new VantaPopup();
-        if (!popup->setup()) {
-            delete popup;
-            return;
-        }
-        popup->autorelease();
-        popup->show();
-        popup->m_mainLayer->setScale(.93f);
-        popup->m_mainLayer->runAction(CCEaseSineOut::create(CCScaleTo::create(.18f, 1.f)));
-    }
-};
+class FloatingV;
+void showMenu(FloatingV* source);
 
 class FloatingV final : public CCLayer {
     CCDrawNode* icon = nullptr;
@@ -483,11 +332,22 @@ class FloatingV final : public CCLayer {
         icon->setPosition({std::clamp(p.x, 23.f, s.width - 23),
                            std::clamp(p.y, 23.f, s.height - 23)});
     }
+    float scale() const { return options().small ? .78f : 1.f; }
 public:
+    bool modal = false;
+    void redraw() {
+        auto pos = icon->getPosition();
+        icon->removeFromParent();
+        icon = emblem();
+        icon->setScale(scale());
+        addChild(icon);
+        place(pos);
+    }
     bool init() override {
         if (!CCLayer::init()) return false;
         setID("float"_spr);
         icon = emblem();
+        icon->setScale(scale());
         addChild(icon);
         auto s = CCDirector::get()->getWinSize();
         place({s.width * Mod::get()->getSavedValue<float>("icon-x", .09f),
@@ -505,13 +365,13 @@ public:
     }
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
         auto run = PlayLayer::get();
-        if (!run || run->m_isPaused || run->m_levelEndAnimationStarted || finger >= 0) return false;
+        if (!run || modal || finger >= 0 || !isVisible()) return false;
         origin = convertToNodeSpace(touch->getLocation());
         initial = icon->getPosition();
         if (origin.getDistance(initial) > 22) return false;
         finger = touch->getID();
         dragged = false;
-        icon->setScale(.91f);
+        icon->setScale(.91f * scale());
         return true;
     }
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
@@ -524,61 +384,271 @@ public:
         if (touch->getID() != finger) return;
         ccTouchMoved(touch, event);
         finger = -1;
-        icon->setScale(1);
+        icon->setScale(scale());
         if (dragged) {
             auto s = CCDirector::get()->getWinSize();
             Mod::get()->setSavedValue("icon-x", icon->getPositionX() / s.width);
             Mod::get()->setSavedValue("icon-y", icon->getPositionY() / s.height);
         } else {
-            auto run = PlayLayer::get();
-            if (run && !run->m_isPaused) {
-                run->pauseGame(false);
-                if (run->m_isPaused) VantaPopup::open();
-            }
+            showMenu(this);
         }
     }
     void ccTouchCancelled(CCTouch* touch, CCEvent*) override {
         if (touch->getID() == finger) {
             finger = -1;
-            icon->setScale(1);
+            icon->setScale(scale());
             place(initial);
         }
     }
 };
 
-void VantaPopup::restore(CCObject*) {
-    Mod::get()->setSavedValue("icon-x", .09f);
-    Mod::get()->setSavedValue("icon-y", .72f);
-    if (auto run = PlayLayer::get()) {
-        if (auto node = run->getChildByID("float"_spr)) static_cast<FloatingV*>(node)->restore();
+class VantaPopup final : public Popup {
+    enum Action {
+        Noclip, Reset, Slow, Fast, Half, Normal, Double,
+        Record, Play, Stop, Auto, CpsLess, CpsMore,
+        Shake, Flash, Stats, Hits, Style, Size, Restore, Close
+    };
+    Ref<FloatingV> source;
+    int page = 0;
+    std::array<CCMenu*,6> groups{};
+    std::array<CCNode*,6> captions{};
+    std::array<NineSlice*,6> tabs{};
+    std::array<CCLabelBMFont*,Close+1> values{};
+    CCLabelBMFont *status, *botInfo, *speed, *rate, *summary, *recordBest;
+
+    CCMenuItemSpriteExtra* item(CCMenu* menu, CCPoint pos, float width, int tag,
+                                SEL_MenuHandler fn, char const* title, ccColor3B tint) {
+        auto bg = panel(width,26,tint);
+        if (title) label(bg,title,{width/2,13},.345f);
+        auto node = CCMenuItemSpriteExtra::create(bg,this,fn);
+        node->setTag(tag);
+        node->setPosition(pos);
+        menu->addChild(node);
+        return node;
     }
-    placement->setString("Position reset");
-}
+
+    void row(int group, int index, Action action, char const* title, char const* value) {
+        auto entry = item(groups[group],{220,166.f-index*32},207,action,
+                          menu_selector(VantaPopup::click),nullptr,{43,37,61});
+        auto bg = entry->getNormalImage();
+        label(bg,title,{10,13},.34f)->setAnchorPoint({0,.5f});
+        auto right = label(bg,value,{197,13},.32f,violet);
+        right->setAnchorPoint({1,.5f});
+        values[action] = right;
+    }
+
+    CCLabelBMFont* stepper(int group, float y, Action minus, Action plus) {
+        item(groups[group],{136,y},38,minus,menu_selector(VantaPopup::click),"-",surface);
+        item(groups[group],{304,y},38,plus,menu_selector(VantaPopup::click),"+",surface);
+        return label(captions[group],"",{220,y},.43f,violet);
+    }
+
+    bool setup(FloatingV* owner) {
+        if (!Popup::init(338,232)) return false;
+        source = owner;
+        m_noElasticity = true;
+        m_closeBtn->setVisible(false);
+        m_bgSprite->setColor(ink);
+        label(m_mainLayer,"VANTA",{55,211},.46f,violet);
+        label(m_mainLayer,"PRACTICE   /   0.3",{202,211},.29f,{190,180,215});
+        item(m_buttonMenu,{309,211},30,Close,menu_selector(VantaPopup::click),"X",surface);
+        const char* names[] = {"Game","Speed","Bot","Visuals","Stats","Icon"};
+        for (int i = 0; i < 6; ++i) {
+            auto tab = item(m_buttonMenu,{59,179.f-i*29},90,i,menu_selector(VantaPopup::choose),names[i],surface);
+            tabs[i] = static_cast<NineSlice*>(tab->getNormalImage());
+            auto menu = CCMenu::create();
+            menu->ignoreAnchorPointForPosition(false);
+            menu->setContentSize(m_size);
+            menu->setPosition(m_size / 2);
+            m_mainLayer->addChild(menu,10);
+            groups[i] = menu;
+            captions[i] = CCNode::create();
+            m_mainLayer->addChild(captions[i],11);
+        }
+
+        row(0,0,Noclip,"Noclip","");
+        label(captions[0],"Solid blocks stay solid",{220,133},.31f,violet);
+        label(captions[0],"Collision deaths are ignored",{220,114},.29f);
+        row(0,3,Reset,"Reset tools","Reset");
+        label(captions[0],"Keeps saved recording",{220,42},.28f,violet);
+        speed = stepper(1,166,Slow,Fast);
+        row(1,1,Half,"Slow practice","0.5x");
+        row(1,2,Normal,"Normal","1.0x");
+        row(1,3,Double,"Fast","2.0x");
+        label(captions[1],"Range 0.3x to 2.0x",{220,38},.29f,violet);
+
+        botInfo = label(captions[2],"",{220,185},.3f,violet);
+        item(groups[2],{166,156},98,Record,menu_selector(VantaPopup::click),"Record",accent);
+        item(groups[2],{274,156},98,Play,menu_selector(VantaPopup::click),"Play",surface);
+        item(groups[2],{166,124},98,Auto,menu_selector(VantaPopup::click),"Auto tap",surface);
+        item(groups[2],{274,124},98,Stop,menu_selector(VantaPopup::click),"Stop",surface);
+        rate = stepper(2,89,CpsLess,CpsMore);
+        label(captions[2],"Record and Play restart",{220,56},.29f,violet);
+        label(captions[2],"from the beginning",{220,40},.29f,violet);
+
+        row(3,0,Shake,"No camera shake","");
+        row(3,1,Flash,"Reduce flashes","");
+        row(3,2,Stats,"Show HUD","");
+        row(3,3,Hits,"Hits on HUD","");
+        label(captions[3],"Practice only",{220,38},.29f,violet);
+
+        label(captions[4],"This attempt",{220,168},.34f,violet);
+        summary = label(captions[4],"",{220,137},.33f);
+        label(captions[4],"Best this practice",{220,96},.34f,violet);
+        recordBest = label(captions[4],"",{220,64},.52f);
+        label(captions[4],"Hits count prevented deaths",{220,36},.27f,violet);
+
+        row(5,0,Style,"Icon style","");
+        row(5,1,Size,"Icon size","");
+        row(5,2,Restore,"Position","Reset");
+        label(captions[5],"Drag the circle on pause",{220,64},.3f,violet);
+        label(captions[5],"Tap to open Vanta",{220,43},.29f);
+
+        status = label(m_mainLayer,"",{169,15},.3f,violet);
+        page = std::clamp(Mod::get()->getSavedValue<int>("section",0),0,5);
+        refresh();
+        return true;
+    }
+
+    void refresh() {
+        for (int i = 0; i < 6; ++i) {
+            tabs[i]->setColor(page == i ? accent : ccColor3B{45,39,63});
+            captions[i]->setVisible(page == i);
+            groups[i]->setVisible(page == i);
+            groups[i]->setTouchEnabled(page == i);
+        }
+        auto const& opt = options();
+        auto toggle = [&](Action a, bool enabled) {
+            values[a]->setString(enabled ? "ON" : "OFF");
+            values[a]->setColor(enabled ? ccColor3B{113,240,211} : ccColor3B{181,171,199});
+        };
+        toggle(Noclip,opt.noclip);
+        toggle(Shake,opt.noShake);
+        toggle(Flash,opt.noFlash);
+        toggle(Stats,opt.hud);
+        toggle(Hits,opt.showHits);
+        values[Style]->setString(opt.moon ? "Moon" : "V");
+        values[Size]->setString(opt.small ? "Small" : "Normal");
+        speed->setString(fmt::format("{:.1f}x",opt.speed/10.f).c_str());
+        rate->setString(fmt::format("{} CPS",opt.cps).c_str());
+        auto run = VantaRun::current();
+        auto msg = !guardsReady() ? "Protection unavailable - tools locked" :
+            !run || !run->practice() ? "Use Practice Mode in a classic level" :
+            run->restricted() ? "No score - exit level for normal play" : "Practice only - no score";
+        status->setString(msg);
+        status->limitLabelWidth(310,.3f,.1f);
+        if (!run) return;
+        auto& f = *run->m_fields.self();
+        auto mode = f.pending != Mode::idle ? f.pending : f.mode;
+        auto desc = mode == Mode::play ? "Playback" : mode == Mode::record ? "Recording" :
+                    mode == Mode::taps ? "Auto tap" : "Saved";
+        botInfo->setString(fmt::format("{}  /  {} inputs",desc,f.tape.data.size()).c_str());
+        botInfo->limitLabelWidth(200,.3f,.1f);
+        if (f.pending != Mode::idle) status->setString(mode == Mode::taps ?
+            "Resume to start auto tap" : "Resume to restart from zero");
+        summary->setString(fmt::format("{} taps   {} hits   {:.1f}s",f.clicks,f.hits.count,
+                           run->m_gameState.m_levelTime).c_str());
+        summary->limitLabelWidth(203,.33f,.1f);
+        recordBest->setString(fmt::format("{:.2f}%",f.best).c_str());
+    }
+
+    void choose(CCObject* sender) {
+        page = static_cast<CCNode*>(sender)->getTag();
+        Mod::get()->setSavedValue("section",page);
+        refresh();
+    }
+    void click(CCObject* sender) {
+        auto action = static_cast<Action>(static_cast<CCNode*>(sender)->getTag());
+        if (action == Close) { onClose(sender); return; }
+        auto& opt = options();
+        auto run = VantaRun::current();
+        auto mod = Mod::get();
+        switch (action) {
+            case Noclip: opt.noclip = !opt.noclip; break;
+            case Reset: {
+                if (run) run->stopBot();
+                bool moon = opt.moon, small = opt.small;
+                opt = {};
+                opt.moon = moon;
+                opt.small = small;
+                break;
+            }
+            case Slow: opt.setSpeed(opt.speed-1); break;
+            case Fast: opt.setSpeed(opt.speed+1); break;
+            case Half: opt.setSpeed(5); break;
+            case Normal: opt.setSpeed(10); break;
+            case Double: opt.setSpeed(20); break;
+            case CpsLess: opt.cps = std::max(2,opt.cps-1); break;
+            case CpsMore: opt.cps = std::min(15,opt.cps+1); break;
+            case Record: case Play: case Stop: case Auto:
+                if (!run) return;
+                if (action == Play && run->m_fields->tape.data.empty()) {
+                    botInfo->setString("Record a run first");
+                    return;
+                }
+                run->request(action == Record ? Mode::record : action == Play ? Mode::play :
+                             action == Auto ? Mode::taps : Mode::idle);
+                break;
+            case Shake: opt.noShake = !opt.noShake; break;
+            case Flash: opt.noFlash = !opt.noFlash; break;
+            case Stats: opt.hud = !opt.hud; break;
+            case Hits: opt.showHits = !opt.showHits; break;
+            case Style: opt.moon = !opt.moon; source->redraw(); break;
+            case Size: opt.small = !opt.small; source->redraw(); break;
+            case Restore:
+                mod->setSavedValue("icon-x",.09f);
+                mod->setSavedValue("icon-y",.72f);
+                source->restore();
+                break;
+            default: break;
+        }
+        mod->setSavedValue("noclip",opt.noclip);
+        mod->setSavedValue("speed",opt.speed);
+        mod->setSavedValue("hud",opt.hud);
+        mod->setSavedValue("cps",opt.cps);
+        mod->setSavedValue("no-shake",opt.noShake);
+        mod->setSavedValue("no-flash",opt.noFlash);
+        mod->setSavedValue("moon",opt.moon);
+        mod->setSavedValue("small",opt.small);
+        mod->setSavedValue("hits",opt.showHits);
+        refresh();
+    }
+    void onClose(CCObject* sender) override {
+        source->modal = false;
+        Popup::onClose(sender);
+    }
+public:
+    static void open(FloatingV* owner) {
+        auto popup = new VantaPopup();
+        if (!popup->setup(owner)) {
+            delete popup;
+            return;
+        }
+        owner->modal = true;
+        popup->autorelease();
+        popup->show();
+        popup->m_mainLayer->setScale(.94f);
+        popup->m_mainLayer->runAction(CCEaseSineOut::create(CCScaleTo::create(.15f,1.f)));
+    }
+};
+
+void showMenu(FloatingV* source) { VantaPopup::open(source); }
 }
 
 void installOverlay(PlayLayer* layer) {
     auto run = static_cast<VantaRun*>(layer);
-    auto overlay = FloatingV::create();
-    if (!overlay) return;
-    layer->addChild(overlay, 200);
     auto s = CCDirector::get()->getWinSize();
-    auto hud = label(overlay, "", {s.width / 2, 24}, .31f, violet);
+    auto hud = label(layer,"",{s.width/2,24},.3f,violet);
+    hud->setZOrder(200);
     hud->setVisible(false);
     run->m_fields->hud = hud;
 }
+
 class $modify(VantaPause, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        auto menu = CCMenu::create();
-        menu->setID("tools-menu"_spr);
-        menu->setPosition({0, 0});
-        addChild(menu, 100);
-        auto size = CCDirector::get()->getWinSize();
-        button(menu, this, menu_selector(VantaPause::openTools),
-               {size.width - 61, size.height - 32}, 94, "VANTA", accent);
+        if (auto icon = FloatingV::create()) addChild(icon,100);
     }
-
-    void openTools(CCObject*) { VantaPopup::open(); }
 
     void onNormalMode(CCObject* sender) {
         auto run = VantaRun::current();

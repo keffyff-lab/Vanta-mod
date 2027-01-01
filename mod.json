@@ -4,7 +4,7 @@
     "id": "keffyff.vanta",
     "name": "Vanta",
     "developer": "keffyff-lab",
-    "version": "v0.2.0",
-    "description": "Tap the floating V for local practice tools and input replay.",
+    "version": "v0.3.0",
+    "description": "Pause and tap the round icon for local practice and replay tools.",
     "links": { "source": "https://github.com/keffyff-lab/Vanta-mod" }
 }
