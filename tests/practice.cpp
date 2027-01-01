@@ -8,14 +8,14 @@ int main() {
     Options settings;
     assert(!session.activate(settings, true, false));
     settings.setSpeed(-1);
-    assert(settings.speed == 3);
+    assert(settings.speed == 1);
     settings.setSpeed(500);
-    assert(settings.speed == 20);
+    assert(settings.speed == 500);
     assert(!session.activate(settings, false, false));
     assert(!session.activate(settings, true, true));
     assert(!session.restricted);
     assert(session.activate(settings, true, false));
-    settings.setSpeed(10);
+    settings.setSpeed(1);
     assert(!session.activate(settings, true, false));
     assert(session.restricted);
     Session next;
@@ -37,6 +37,21 @@ int main() {
     assert(!practice.activate(visual, false, false));
     assert(practice.activate(visual, true, false));
 
+    assert(positiveNumber("123.75") == 123.75);
+    assert(positiveNumber("0,25") == .25);
+    assert(!positiveNumber("0") && !positiveNumber("111.2.3") && !positiveNumber("nan"));
+    Options safe;
+    safe.safe = true;
+    Session forced;
+    assert(forced.activate(safe, true, false));
+    safe.safe = false;
+    assert(!forced.activate(safe, true, false) && forced.restricted);
+
+    assert(preventCollisionDeath(true, false, true, false));
+    assert(preventCollisionDeath(true, true, false, false));
+    assert(!preventCollisionDeath(true, false, false, false));
+    assert(!preventCollisionDeath(true, true, true, true));
+    assert(!preventCollisionDeath(false, true, true, false));
     Tape t;
     assert(!t.valid());
     assert(t.append(4, true, true));
