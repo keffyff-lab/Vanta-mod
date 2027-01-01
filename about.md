@@ -1,5 +1,9 @@
-# Vanta
+# Vanta 0.2
+Tap the floating **V** to pause and open the menu. Drag it to move. The **VANTA** button in Pause is also available.
 
-Open **Pause > VANTA** in a classic level. Use **Practice Mode** for local collision practice and adjustable simulation speed (0.3x to 2.0x). Reset restores defaults.
+- **Game** — pass through solid blocks, slopes and hazards.
+- **Speed** — adjust simulation speed from 0.3x to 2x.
+- **Bot** — Record an attempt, then Play it on the same level. Both restart on resume. Stop ends the bot. Auto tap uses the selected rate.
+- **Display** — toggle stats or restore the floating button.
 
-Once tools are used, finishing restarts practice and progress is blocked until you leave the level. Exit and reopen the level to play normally. This is a test build for GD 2.2081 on Android. Use offline.
+Use offline in classic Practice Mode. Assisted runs cannot return to Normal Mode until you exit the level. Replay timing can vary.

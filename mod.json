@@ -4,7 +4,7 @@
     "id": "keffyff.vanta",
     "name": "Vanta",
     "developer": "keffyff-lab",
-    "version": "v0.1.0",
-    "description": "Local practice tools for classic levels. Open VANTA from the pause screen.",
+    "version": "v0.2.0",
+    "description": "Tap the floating V for local practice tools and input replay.",
     "links": { "source": "https://github.com/keffyff-lab/Vanta-mod" }
 }

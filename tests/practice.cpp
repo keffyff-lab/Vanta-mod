@@ -1,3 +1,4 @@
+#include "../src/Replay.hpp"
 #include "../src/Practice.hpp"
 #include <cassert>
 
@@ -24,4 +25,25 @@ int main() {
     settings.noclip = false;
     assert(!next.activate(settings, false, false));
     assert(next.restricted);
+
+    Tape t;
+    assert(!t.valid());
+    assert(t.append(4, true, true));
+    assert(!t.append(3, false, true));
+    assert(t.append(4, true, false));
+    assert(t.append(9, false, true));
+    assert(t.valid());
+    std::vector<int> output;
+    auto send = [&](bool down, bool first) { output.push_back(2 * first + down); };
+    assert(t.advance(3, send) && output.empty());
+    assert(t.advance(5, send) && output == std::vector<int>({3, 1}));
+    assert(t.advance(9, send));
+    assert(!t.advance(10, send));
+    t.release(send);
+    assert(output == std::vector<int>({3, 1, 2, 0}));
+    assert(t.next == 0 && !t.held[0] && !t.held[1]);
+    t.data = {12, 4};
+    assert(!t.valid());
+    t.data = {-1};
+    assert(!t.valid());
 }

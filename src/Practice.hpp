@@ -6,6 +6,8 @@ namespace vanta {
 struct Options {
     bool noclip = false;
     int speed = 10; // Tenths of normal speed.
+    bool hud = true;
+    int cps = 6;
 
     void setSpeed(int value) { speed = std::clamp(value, 3, 20); }
     bool enabled() const { return noclip || speed != 10; }
