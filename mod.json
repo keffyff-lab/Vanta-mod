@@ -1,0 +1,10 @@
+{
+    "geode": "5.11.2",
+    "gd": { "android": "2.2081" },
+    "id": "keffyff.vanta",
+    "name": "Vanta",
+    "developer": "keffyff-lab",
+    "version": "v0.1.0",
+    "description": "Local practice tools for classic levels. Open VANTA from the pause screen.",
+    "links": { "source": "https://github.com/keffyff-lab/Vanta-mod" }
+}

@@ -1,0 +1,58 @@
+name: Android
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          python3 -m pip install cmake==3.31.6 ninja==1.13.2
+          echo "GEODE_SDK=$RUNNER_TEMP/geode" >> "$GITHUB_ENV"
+          echo "GEODE_BINDINGS_REPO_PATH=$RUNNER_TEMP/bindings" >> "$GITHUB_ENV"
+          echo "CPM_SOURCE_CACHE=$RUNNER_TEMP/cpm" >> "$GITHUB_ENV"
+          ndk=29.0.14206865
+          if [[ ! -d "$ANDROID_HOME/ndk/$ndk" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Install Geode SDK, bindings and CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone --depth 1 --branch v5.11.2 https://github.com/geode-sdk/geode.git "$GEODE_SDK"
+          test "$(git -C "$GEODE_SDK" rev-parse HEAD)" = 3909856e8714b503945d5cea12ba1bddf5d5b1b0
+          git init "$GEODE_BINDINGS_REPO_PATH"
+          git -C "$GEODE_BINDINGS_REPO_PATH" fetch --depth 1 https://github.com/geode-sdk/bindings.git c9c76532c1801c568aa51e68e2eb017194b482c9
+          git -C "$GEODE_BINDINGS_REPO_PATH" checkout --detach FETCH_HEAD
+          curl -fsSL --retry 3 https://github.com/geode-sdk/cli/releases/download/v4.0.2/geode-cli-v4.0.2-linux.zip -o cli.zip
+          for bits in 32 64; do
+            curl -fsSL --retry 3 "https://github.com/geode-sdk/geode/releases/download/v5.11.2/geode-v5.11.2-android$bits.zip" -o "lib$bits.zip"
+          done
+          sha256sum -c <<'HASHES'
+          01798198fa9f89d48a58d67c6fc04e7c76cb7331ebc70de06b72613904e847da  cli.zip
+          d8f6626be923b25e867c1a7c7b2bc55c5b68b858a7e3294e84203c21be3be599  lib64.zip
+          ce90cee284c9d6e03dfbd6135cfc1acf11c628d907dadf99c7506c4787a5e641  lib32.zip
+          HASHES
+          unzip -q cli.zip -d cli
+          echo "$RUNNER_TEMP/cli" >> "$GITHUB_PATH"
+          mkdir -p "$GEODE_SDK/bin/5.11.2"
+          for bits in 32 64; do
+            unzip -q "lib$bits.zip" '*.so' -d "$GEODE_SDK/bin/5.11.2"
+          done
+      - name: Test, cross-compile and verify package
+        run: bash scripts/android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vanta-Android
+          path: build-dist/keffyff.vanta.geode
+          if-no-files-found: error
